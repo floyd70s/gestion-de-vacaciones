@@ -15,30 +15,54 @@ const App: React.FC = () => {
   const [report, setReport] = useState<CoverageReport | null>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
-  // Added missing state variables for vacation modal and form management
+  // Estados para Modales
   const [showVacationModal, setShowVacationModal] = useState(false);
-  const [selectedMember, setSelectedMember] = useState('');
+  const [editingMember, setEditingMember] = useState<TeamMember | null>(null);
+  
+  // Estados para formularios
+  const [selectedMemberId, setSelectedMemberId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [editStart, setEditStart] = useState('');
+  const [editEnd, setEditEnd] = useState('');
 
-  const [viewStart, setViewStart] = useState('2025-05-01');
-  const [viewEnd, setViewEnd] = useState('2025-08-01');
+  const [viewStart, setViewStart] = useState('2025-01-01');
+  const [viewEnd, setViewEnd] = useState('2025-12-31');
 
-  // Sincronizar automáticamente la vista con las fechas del primer empleado y ajustar a 3 meses
+  // Ajustar línea de tiempo al rango total de los empleados y sus vacaciones
   useEffect(() => {
-    if (team.length > 0) {
-      const firstMember = team[0];
-      if (firstMember.contractStart) {
-        const start = new Date(firstMember.contractStart);
-        // Ajustar a 3 meses después
-        const end = new Date(start);
-        end.setMonth(end.getMonth() + 3);
-        
-        setViewStart(firstMember.contractStart);
-        setViewEnd(end.toISOString().split('T')[0]);
-      }
+    const allStarts = [
+      ...team.map(m => m.contractStart),
+      ...vacations.map(v => v.startDate)
+    ].filter(Boolean) as string[];
+
+    const allEnds = [
+      ...team.map(m => m.contractEnd),
+      ...vacations.map(v => v.endDate)
+    ].filter(Boolean) as string[];
+    
+    if (allStarts.length > 0 && allEnds.length > 0) {
+      const minStart = allStarts.reduce((a, b) => a < b ? a : b);
+      const maxEnd = allEnds.reduce((a, b) => a > b ? a : b);
+      
+      const startD = new Date(minStart + 'T00:00:00');
+      startD.setDate(startD.getDate() - 15);
+      const endD = new Date(maxEnd + 'T00:00:00');
+      endD.setDate(endD.getDate() + 15);
+
+      setViewStart(startD.toISOString().split('T')[0]);
+      setViewEnd(endD.toISOString().split('T')[0]);
     }
-  }, [team]);
+  }, [team, vacations]);
+
+  // Prevenir scroll cuando hay modales abiertos
+  useEffect(() => {
+    if (showVacationModal || editingMember) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = 'unset';
+    }
+  }, [showVacationModal, editingMember]);
 
   const addMember = (m: Omit<TeamMember, 'id' | 'avatar'>) => {
     const newMember: TeamMember = {
@@ -53,29 +77,42 @@ const App: React.FC = () => {
     setTeam(team.map(m => m.id === memberId ? { ...m, backupId } : m));
   };
 
-  const updateContractDates = (memberId: string, start: string, end: string) => {
-    setTeam(team.map(m => m.id === memberId ? { ...m, contractStart: start, contractEnd: end } : m));
+  const openEditModal = (member: TeamMember) => {
+    setEditingMember(member);
+    setEditStart(member.contractStart || '');
+    setEditEnd(member.contractEnd || '');
+  };
+
+  const handleSaveContractDates = () => {
+    if (editingMember && editStart && editEnd) {
+      if (editStart >= editEnd) {
+        alert("La fecha de inicio debe ser anterior a la de fin.");
+        return; 
+      }
+      setTeam(team.map(m => m.id === editingMember.id ? { ...m, contractStart: editStart, contractEnd: editEnd } : m));
+      setEditingMember(null);
+    }
   };
 
   const handleAddVacation = () => {
-    if (selectedMember && startDate && endDate) {
+    if (selectedMemberId && startDate && endDate) {
+      if (startDate >= endDate) {
+        alert("La fecha de inicio debe ser anterior a la de fin.");
+        return;
+      }
       const newVacation: Vacation = {
         id: Date.now().toString(),
-        memberId: selectedMember,
+        memberId: selectedMemberId,
         startDate,
         endDate,
         status: 'planned'
       };
       setVacations([...vacations, newVacation]);
       setShowVacationModal(false);
-      resetForm();
+      setSelectedMemberId('');
+      setStartDate('');
+      setEndDate('');
     }
-  };
-
-  const resetForm = () => {
-    setSelectedMember('');
-    setStartDate('');
-    setEndDate('');
   };
 
   const handleAnalyze = async () => {
@@ -87,15 +124,15 @@ const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col relative">
       <header className="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+        <div className="w-full px-6 h-16 flex items-center justify-between">
           <div className="flex items-center gap-8">
             <div className="flex items-center gap-3">
               <div className="bg-emerald-600 p-2 rounded-lg text-white">
                 <CalendarIcon />
               </div>
-              <h1 className="text-xl font-bold text-slate-800">VacationHub</h1>
+              <h1 className="text-xl font-bold text-slate-800">Gestor de vacaciones</h1>
             </div>
             
             <nav className="flex items-center gap-1">
@@ -137,7 +174,7 @@ const App: React.FC = () => {
         </div>
       </header>
 
-      <main className="flex-1 max-w-7xl mx-auto px-4 py-8 w-full">
+      <main className="flex-1 w-full px-6 py-8">
         {activeTab === 'timeline' ? (
           <div className="space-y-6">
             <div className="flex flex-col md:flex-row md:items-end gap-4 bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
@@ -147,7 +184,7 @@ const App: React.FC = () => {
                   type="date" 
                   value={viewStart} 
                   onChange={(e) => setViewStart(e.target.value)}
-                  className="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white text-slate-900 focus:ring-1 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition-all"
+                  className="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none"
                 />
               </div>
               <div className="flex-1">
@@ -156,66 +193,50 @@ const App: React.FC = () => {
                   type="date" 
                   value={viewEnd} 
                   onChange={(e) => setViewEnd(e.target.value)}
-                  className="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white text-slate-900 focus:ring-1 focus:ring-emerald-500 focus:border-emerald-500 outline-none transition-all"
+                  className="w-full p-2 border border-slate-200 rounded-lg text-sm bg-white text-slate-900 focus:ring-1 focus:ring-emerald-500 outline-none"
                 />
               </div>
             </div>
-
-            {report && (
-              <div className="bg-white rounded-xl shadow-sm border-l-4 border-l-purple-500 border-y border-r border-slate-200 p-6 animate-in fade-in duration-300">
-                <div className="flex items-center gap-2 mb-4">
-                  <SparklesIcon />
-                  <h2 className="font-bold text-slate-800 text-lg">Análisis de la IA</h2>
-                </div>
-                <p className="text-slate-600 mb-6 text-sm leading-relaxed">{report.summary}</p>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div>
-                    <h3 className="text-xs font-bold text-rose-600 uppercase tracking-wider flex items-center gap-2 mb-3">
-                      <AlertIcon /> Riesgos
-                    </h3>
-                    <ul className="space-y-1">
-                      {report.risks.map((risk, i) => <li key={i} className="text-xs text-slate-600">• {risk}</li>)}
-                    </ul>
-                  </div>
-                  <div>
-                    <h3 className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-3">Sugerencias</h3>
-                    <ul className="space-y-1">
-                      {report.recommendations.map((rec, i) => <li key={i} className="text-xs text-slate-600">• {rec}</li>)}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            )}
 
             <GanttChart 
               team={team} 
               vacations={vacations} 
               viewStart={viewStart} 
               viewEnd={viewEnd} 
-              onUpdateContractDates={updateContractDates}
+              onEditMember={openEditModal}
             />
           </div>
         ) : (
-          <div className="max-w-5xl mx-auto">
+          <div className="w-full">
             <TeamPanel team={team} onAddMember={addMember} onUpdateBackup={updateBackup} />
           </div>
         )}
       </main>
 
+      <footer className="py-8 border-t border-slate-200 mt-auto">
+        <div className="w-full px-6 text-center text-slate-400 text-xs font-medium">
+          &copy; 2025 Gestor de vacaciones. Gestión de equipo inteligente.
+        </div>
+      </footer>
+
+      {/* MODALES AL FINAL DEL DOM - Asegura que estén siempre encima */}
+      
+      {/* MODAL: NUEVA VACACIÓN */}
       {showVacationModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
-            <div className="p-6 border-b border-slate-100 flex justify-between items-center">
+        <div className="fixed inset-0 z-[99998] flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm" onClick={() => setShowVacationModal(false)} />
+          <div className="relative bg-white rounded-3xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 animate-in fade-in zoom-in duration-200">
+            <div className="p-8 border-b border-slate-100 flex justify-between items-center bg-slate-50/50">
               <h2 className="text-xl font-bold text-slate-800">Programar Vacaciones</h2>
               <button onClick={() => setShowVacationModal(false)} className="text-slate-400 hover:text-slate-600 text-2xl">&times;</button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="p-8 space-y-6">
               <div>
-                <label className="block text-sm font-semibold text-slate-700 mb-1">Miembro del Equipo</label>
+                <label className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Miembro del Equipo</label>
                 <select 
-                  className="w-full p-2.5 bg-white text-slate-900 rounded-lg border border-slate-200 outline-none focus:ring-2 focus:ring-emerald-500"
-                  value={selectedMember}
-                  onChange={e => setSelectedMember(e.target.value)}
+                  className="w-full p-3 bg-slate-50 text-slate-900 rounded-xl border border-slate-200 outline-none focus:ring-2 focus:ring-emerald-500 font-medium"
+                  value={selectedMemberId}
+                  onChange={e => setSelectedMemberId(e.target.value)}
                 >
                   <option value="">Seleccionar miembro...</option>
                   {team.map(m => (
@@ -225,19 +246,19 @@ const App: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">Inicio de Vacaciones</label>
+                  <label className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Inicio</label>
                   <input 
                     type="date" 
-                    className="w-full p-2.5 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none transition-all"
+                    className="w-full p-3 bg-slate-50 text-slate-900 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-medium"
                     value={startDate}
                     onChange={e => setStartDate(e.target.value)}
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-semibold text-slate-700 mb-1">Fin de Vacaciones</label>
+                  <label className="block text-xs font-black text-slate-400 uppercase tracking-widest mb-2">Fin</label>
                   <input 
                     type="date" 
-                    className="w-full p-2.5 bg-white text-slate-900 rounded-lg border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none transition-all"
+                    className="w-full p-3 bg-slate-50 text-slate-900 rounded-xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-medium"
                     value={endDate}
                     onChange={e => setEndDate(e.target.value)}
                   />
@@ -245,21 +266,65 @@ const App: React.FC = () => {
               </div>
               <button 
                 onClick={handleAddVacation}
-                disabled={!selectedMember || !startDate || !endDate}
-                className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold hover:bg-emerald-700 transition-colors disabled:opacity-50 mt-4 shadow-lg shadow-emerald-100"
+                disabled={!selectedMemberId || !startDate || !endDate}
+                className="w-full bg-emerald-600 text-white py-4 rounded-2xl font-bold hover:bg-emerald-700 transition-all disabled:opacity-50 mt-4 shadow-xl shadow-emerald-100"
               >
-                Confirmar Fechas
+                Confirmar Vacación
               </button>
             </div>
           </div>
         </div>
       )}
 
-      <footer className="py-8 border-t border-slate-200 mt-auto">
-        <div className="max-w-7xl mx-auto px-4 text-center text-slate-400 text-xs font-medium">
-          &copy; 2025 VacationHub. Gestión de equipo inteligente.
+      {/* MODAL: EDITAR PERIODO (GLOBAL) */}
+      {editingMember && (
+        <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4">
+          <div className="fixed inset-0 bg-slate-900/70 backdrop-blur-md" onClick={() => setEditingMember(null)} />
+          <div className="relative bg-white rounded-[32px] shadow-[0_30px_70px_rgba(0,0,0,0.5)] w-full max-w-sm overflow-hidden border border-slate-200 animate-in fade-in zoom-in duration-300">
+            <div className="p-8 border-b border-slate-50 flex justify-between items-center bg-slate-50/30">
+              <div>
+                <h2 className="text-xl font-bold text-slate-900">Editar Periodo</h2>
+                <p className="text-xs text-slate-500 font-medium mt-1">{editingMember.name}</p>
+              </div>
+              <button onClick={() => setEditingMember(null)} className="text-slate-300 hover:text-slate-500 text-3xl transition-colors">&times;</button>
+            </div>
+            <div className="p-8 space-y-6">
+              <div>
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-3">Fecha de Inicio</label>
+                <input 
+                  type="date" 
+                  className="w-full p-4 bg-slate-50 text-slate-900 rounded-2xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold transition-all"
+                  value={editStart}
+                  onChange={e => setEditStart(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-3">Fecha de Fin</label>
+                <input 
+                  type="date" 
+                  className="w-full p-4 bg-slate-50 text-slate-900 rounded-2xl border border-slate-200 focus:ring-2 focus:ring-emerald-500 outline-none font-bold transition-all"
+                  value={editEnd}
+                  onChange={e => setEditEnd(e.target.value)}
+                />
+              </div>
+              <div className="flex gap-4 pt-2">
+                <button 
+                  onClick={handleSaveContractDates}
+                  className="flex-1 bg-emerald-600 text-white py-4 rounded-2xl font-bold hover:bg-emerald-700 transition-all shadow-xl shadow-emerald-100 active:scale-95"
+                >
+                  Guardar
+                </button>
+                <button 
+                  onClick={() => setEditingMember(null)}
+                  className="px-6 bg-slate-100 text-slate-500 py-4 rounded-2xl font-bold hover:bg-slate-200 transition-all active:scale-95"
+                >
+                  Cerrar
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
-      </footer>
+      )}
     </div>
   );
 };

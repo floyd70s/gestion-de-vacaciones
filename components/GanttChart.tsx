@@ -8,61 +8,36 @@ interface GanttChartProps {
   vacations: Vacation[];
   viewStart: string;
   viewEnd: string;
-  onUpdateContractDates: (memberId: string, start: string, end: string) => void;
+  onEditMember: (member: TeamMember) => void;
 }
 
-const EditableDateBadge: React.FC<{ 
-  member: TeamMember; 
-  onUpdate: (start: string, end: string) => void;
-}> = ({ member, onUpdate }) => {
-  const [isEditing, setIsEditing] = useState(false);
+const parseLocal = (dateStr: string) => new Date(dateStr + 'T00:00:00');
 
-  const formatDisplayDate = (dateStr?: string) => {
-    if (!dateStr) return '??';
-    const d = new Date(dateStr);
-    return `${d.getDate()}/${d.getMonth() + 1}`;
-  };
+const MemberAvatar: React.FC<{ member: TeamMember }> = ({ member }) => {
+  const [error, setError] = useState(false);
+  const initials = member.name.split(' ').map(n => n[0]).join('').toUpperCase().substring(0, 2);
 
-  if (isEditing) {
+  if (error || !member.avatar) {
     return (
-      <div className="flex flex-col gap-1 p-1 bg-white border border-slate-200 rounded shadow-lg z-50 absolute right-0 top-0 min-w-[120px]">
-        <input 
-          type="date" 
-          value={member.contractStart || ''} 
-          autoFocus
-          className="text-[11px] p-1 border border-slate-200 rounded outline-none focus:ring-1 focus:ring-emerald-500 bg-white text-slate-900"
-          onChange={(e) => onUpdate(e.target.value, member.contractEnd || '')}
-        />
-        <input 
-          type="date" 
-          value={member.contractEnd || ''} 
-          className="text-[11px] p-1 border border-slate-200 rounded outline-none focus:ring-1 focus:ring-emerald-500 bg-white text-slate-900"
-          onChange={(e) => onUpdate(member.contractStart || '', e.target.value)}
-        />
-        <button 
-          onClick={(e) => { e.stopPropagation(); setIsEditing(false); }}
-          className="text-[10px] font-bold text-white bg-slate-900 rounded px-2 py-1 hover:bg-black transition-colors"
-        >
-          Listo
-        </button>
+      <div className="w-10 h-10 rounded-full bg-gradient-to-br from-emerald-100 to-emerald-200 border-2 border-white flex items-center justify-center text-emerald-700 text-xs font-bold shadow-sm shrink-0">
+        {initials}
       </div>
     );
   }
 
   return (
-    <div 
-      onClick={() => setIsEditing(true)}
-      className="text-[9px] font-bold text-slate-900 whitespace-nowrap bg-white px-2 py-1 rounded border border-slate-200 cursor-pointer hover:border-emerald-500 hover:shadow-sm transition-all"
-      title="Haga clic para editar periodo"
-    >
-      {formatDisplayDate(member.contractStart)} - {formatDisplayDate(member.contractEnd)}
-    </div>
+    <img 
+      src={member.avatar} 
+      alt={member.name}
+      onError={() => setError(true)}
+      className="w-10 h-10 rounded-full bg-slate-100 object-cover ring-2 ring-white shadow-sm shrink-0" 
+    />
   );
 };
 
-const GanttChart: React.FC<GanttChartProps> = ({ team, vacations, viewStart, viewEnd, onUpdateContractDates }) => {
-  const startDate = useMemo(() => new Date(viewStart), [viewStart]);
-  const endDate = useMemo(() => new Date(viewEnd), [viewEnd]);
+const GanttChart: React.FC<GanttChartProps> = ({ team, vacations, viewStart, viewEnd, onEditMember }) => {
+  const startDate = useMemo(() => parseLocal(viewStart), [viewStart]);
+  const endDate = useMemo(() => parseLocal(viewEnd), [viewEnd]);
   
   const timelineDates = useMemo(() => {
     const diffTime = Math.abs(endDate.getTime() - startDate.getTime());
@@ -85,73 +60,61 @@ const GanttChart: React.FC<GanttChartProps> = ({ team, vacations, viewStart, vie
     return groups;
   }, [timelineDates]);
 
-  const isBackupAtRisk = (vStart: string, vEnd: string, memberId: string) => {
-    const member = team.find(m => m.id === memberId);
-    if (!member?.backupId) return false;
-    
-    const backup = team.find(m => m.id === member.backupId);
-    if (!backup?.contractStart || !backup?.contractEnd) return false;
+  const checkConflictOnDay = (date: Date, memberId: string, backup?: TeamMember) => {
+    if (!backup) return false;
+    const d = new Date(date);
+    d.setHours(0,0,0,0);
 
-    const vS = new Date(vStart);
-    const vE = new Date(vEnd);
-    const bS = new Date(backup.contractStart);
-    const bE = new Date(backup.contractEnd);
+    const backupOut = vacations.some(v => v.memberId === backup.id && d >= parseLocal(v.startDate) && d <= parseLocal(v.endDate)) ||
+                     (backup.contractStart && backup.contractEnd && d >= parseLocal(backup.contractStart) && d <= parseLocal(backup.contractEnd));
 
-    return vS <= bE && vE >= bS;
+    return backupOut;
   };
 
   const getPositionStyles = (startStr: string, endStr: string) => {
-    const start = new Date(startStr);
-    const end = new Date(endStr);
+    const start = parseLocal(startStr);
+    const end = parseLocal(endStr);
     
     const startIdx = timelineDates.findIndex(d => isSameDay(d, start));
     const endIdx = timelineDates.findIndex(d => isSameDay(d, end));
 
     if (startIdx === -1 && endIdx === -1) {
-      if (start < timelineDates[0] && end > timelineDates[viewDays-1]) {
-        return { left: '0%', width: '100%' };
-      }
+      if (start < timelineDates[0] && end > timelineDates[viewDays-1]) return { left: '0%', width: '100%' };
       return null;
     }
 
     const actualStartIdx = startIdx === -1 ? 0 : startIdx;
     const actualEndIdx = endIdx === -1 ? viewDays - 1 : endIdx;
-    
     const left = (actualStartIdx / viewDays) * 100;
     const width = ((actualEndIdx - actualStartIdx + 1) / viewDays) * 100;
 
-    return {
-      left: `${left}%`,
-      width: `${width}%`
-    };
+    return { left: `${left}%`, width: `${width}%` };
+  };
+
+  const formatDisplayDate = (dateStr?: string) => {
+    if (!dateStr) return '??';
+    const d = parseLocal(dateStr);
+    return `${d.getDate()}/${d.getMonth() + 1}`;
   };
 
   return (
-    <div className="bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden">
+    <div className="bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden relative">
       <div className="overflow-x-auto">
-        <div 
-          className="grid min-w-[2000px]" 
-          style={{ 
-            gridTemplateColumns: `320px 1fr`,
-          }}
-        >
-          {/* Timeline Header Row 1: MONTHS */}
-          <div className="bg-slate-50 border-r border-b border-slate-200 sticky left-0 z-40 h-12 flex items-center px-4">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-widest">Calendario</span>
+        <div className="grid min-w-[2000px]" style={{ gridTemplateColumns: `450px 1fr` }}>
+          
+          {/* Header Row 1: Months */}
+          <div className="bg-slate-50/90 border-r border-b border-slate-200 sticky left-0 z-40 h-14 flex items-center px-6">
+            <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Miembros del equipo</span>
           </div>
-          <div className="relative border-b border-slate-200 h-12 bg-slate-50 flex">
+          <div className="relative border-b border-slate-200 h-14 bg-slate-50/90 flex">
             {months.map((m, idx) => (
-              <div 
-                key={idx} 
-                className="h-full border-r border-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-slate-50/80"
-                style={{ width: `${(m.days / viewDays) * 100}%` }}
-              >
+              <div key={idx} className="h-full border-r border-slate-200 flex items-center justify-center text-[10px] font-bold text-slate-500 uppercase tracking-widest" style={{ width: `${(m.days / viewDays) * 100}%` }}>
                 {m.name}
               </div>
             ))}
           </div>
 
-          {/* Timeline Header Row 2: DAY NUMBERS */}
+          {/* Header Row 2: Days */}
           <div className="bg-white border-r border-b border-slate-200 sticky left-0 z-30 h-10"></div>
           <div className="relative border-b border-slate-200 h-10 bg-white">
             <div className="absolute inset-0 grid" style={{ gridTemplateColumns: `repeat(${viewDays}, 1fr)` }}>
@@ -159,13 +122,7 @@ const GanttChart: React.FC<GanttChartProps> = ({ team, vacations, viewStart, vie
                 const isWeekend = date.getDay() === 0 || date.getDay() === 6;
                 const isToday = isSameDay(date, new Date());
                 return (
-                  <div 
-                    key={idx} 
-                    className={`border-r border-slate-100 flex items-center justify-center text-[11px] font-medium
-                      ${isWeekend ? 'bg-slate-100 text-slate-400' : 'bg-white text-slate-500'}
-                      ${isToday ? 'ring-1 ring-inset ring-emerald-400 bg-emerald-50/30' : ''}
-                    `}
-                  >
+                  <div key={idx} className={`border-r border-slate-100 flex items-center justify-center text-[11px] font-bold ${isWeekend ? 'bg-slate-50 text-slate-300' : 'text-slate-500'} ${isToday ? 'bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-200' : ''}`}>
                     {date.getDate()}
                   </div>
                 );
@@ -174,97 +131,79 @@ const GanttChart: React.FC<GanttChartProps> = ({ team, vacations, viewStart, vie
           </div>
 
           {/* Member Rows */}
-          {team.map((member) => (
-            <React.Fragment key={member.id}>
-              {/* Profile info sidebar */}
-              <div className="bg-white p-3 border-r border-b border-slate-100 sticky left-0 z-20 flex items-center gap-3 h-16">
-                <img src={member.avatar} alt="" className="w-10 h-10 rounded-full bg-slate-100 object-cover ring-2 ring-slate-50 shadow-sm" />
-                <div className="overflow-hidden flex-1 relative">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-bold truncate text-slate-800">{member.name}</p>
-                    <EditableDateBadge 
-                      member={member} 
-                      onUpdate={(start, end) => onUpdateContractDates(member.id, start, end)} 
-                    />
+          {team.map((member) => {
+            const backup = team.find(m => m.id === member.backupId);
+            const allPeriods = [...vacations.filter(v => v.memberId === member.id)];
+            if (member.contractStart && member.contractEnd) {
+              allPeriods.push({
+                id: `contract-${member.id}`,
+                memberId: member.id,
+                startDate: member.contractStart,
+                endDate: member.contractEnd,
+                status: 'approved'
+              });
+            }
+
+            return (
+              <React.Fragment key={member.id}>
+                <div className="bg-white px-6 border-r border-b border-slate-100 sticky left-0 z-20 flex items-center justify-between gap-4 h-20 group">
+                  <div className="flex items-center gap-4 flex-1 min-w-0">
+                    <MemberAvatar member={member} />
+                    <p className="text-sm font-bold truncate text-slate-700">{member.name}</p>
                   </div>
+                  <button 
+                    onClick={() => onEditMember(member)}
+                    className="text-[10px] font-bold text-slate-600 whitespace-nowrap bg-emerald-50 px-3 py-2 rounded-xl border border-emerald-100 cursor-pointer hover:border-emerald-500 hover:bg-white hover:shadow-lg transition-all flex items-center gap-1.5 shrink-0 active:scale-95"
+                  >
+                    <span className="text-[14px]">📅</span>
+                    {formatDisplayDate(member.contractStart)} - {formatDisplayDate(member.contractEnd)}
+                  </button>
                 </div>
-              </div>
-              
-              {/* Timeline Track */}
-              <div className="relative border-b border-slate-100 h-16 bg-white">
-                {/* Background grid */}
-                <div className="absolute inset-0 grid" style={{ gridTemplateColumns: `repeat(${viewDays}, 1fr)` }}>
-                  {timelineDates.map((date, idx) => (
-                    <div 
-                      key={idx} 
-                      className={`h-full border-r border-slate-50/50 ${date.getDay() === 0 || date.getDay() === 6 ? 'bg-slate-50/50' : ''}`}
-                    ></div>
-                  ))}
-                </div>
+                
+                <div className="relative border-b border-slate-100 h-20 bg-white group">
+                  <div className="absolute inset-0 grid" style={{ gridTemplateColumns: `repeat(${viewDays}, 1fr)` }}>
+                    {timelineDates.map((date, idx) => (
+                      <div key={idx} className={`h-full border-r border-slate-50/50 ${date.getDay() === 0 || date.getDay() === 6 ? 'bg-slate-50/30' : ''}`}></div>
+                    ))}
+                  </div>
 
-                {/* Primary Vacation Period Bar (Strong Marker) */}
-                {member.contractStart && member.contractEnd && (() => {
-                  const styles = getPositionStyles(member.contractStart, member.contractEnd);
-                  if (!styles) return null;
-                  const hasRisk = isBackupAtRisk(member.contractStart, member.contractEnd, member.id);
-                  
-                  return (
-                    <div 
-                      className={`absolute top-4 bottom-4 rounded-lg shadow-sm flex items-center justify-center text-[10px] font-bold text-white transition-all z-10 px-3 truncate cursor-default
-                        ${hasRisk ? 'bg-rose-500 ring-4 ring-rose-100' : 'bg-emerald-500 ring-4 ring-emerald-50'}
-                      `}
-                      style={styles}
-                      title={`Periodo oficial: ${formatFullDate(member.contractStart)} - ${formatFullDate(member.contractEnd)}${hasRisk ? ' | ¡CONFLITO CON BACKUP!' : ''}`}
-                    >
-                      {hasRisk ? '⚠️ CHOQUE' : 'Vacaciones'}
-                    </div>
-                  );
-                })()}
-
-                {/* Individual/Planned Vacation Sub-Segments (Optionally show these if needed) */}
-                {vacations
-                  .filter(v => v.memberId === member.id)
-                  .map(v => {
-                    const styles = getPositionStyles(v.startDate, v.endDate);
+                  {allPeriods.map((period) => {
+                    const styles = getPositionStyles(period.startDate, period.endDate);
                     if (!styles) return null;
+
+                    const pStart = parseLocal(period.startDate);
+                    const pEnd = parseLocal(period.endDate);
+                    let hasConflict = false;
+                    let curr = new Date(pStart);
+                    while(curr <= pEnd) {
+                      if (checkConflictOnDay(curr, member.id, backup)) {
+                        hasConflict = true;
+                        break;
+                      }
+                      curr.setDate(curr.getDate() + 1);
+                    }
+
                     return (
-                      <div
-                        key={v.id}
-                        className="absolute top-1 bottom-1 border-x-2 border-emerald-700 bg-emerald-600/30 z-20 pointer-events-none rounded"
+                      <div 
+                        key={period.id}
+                        className={`absolute top-6 bottom-6 shadow-sm flex items-center justify-center text-[10px] font-bold text-white transition-all z-10 px-3 truncate rounded-xl cursor-default border-2
+                          ${hasConflict ? 'bg-rose-500 border-rose-200 shadow-rose-100' : 'bg-emerald-500 border-emerald-200 shadow-emerald-100'}
+                          ${period.id.startsWith('contract-') ? 'ring-2 ring-emerald-400 ring-offset-2' : ''}
+                        `}
                         style={styles}
-                      />
+                      >
+                        {hasConflict ? '⚠️ CHOQUE' : 'Vacaciones'}
+                      </div>
                     );
                   })}
-              </div>
-            </React.Fragment>
-          ))}
-        </div>
-      </div>
-      
-      <div className="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap gap-6 text-xs text-slate-500 font-medium">
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5 bg-emerald-500 rounded shadow-sm"></div>
-          <span>Vacaciones Programadas</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5 bg-rose-500 rounded shadow-sm"></div>
-          <span>Conflicto con Backup</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5 bg-slate-100 border border-slate-200 rounded"></div>
-          <span>Fin de semana</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="px-2 py-0.5 bg-white border border-slate-200 rounded font-bold text-[9px]">DD/MM - DD/MM</div>
-          <span>Resumen de Fechas</span>
+                </div>
+              </React.Fragment>
+            );
+          })}
         </div>
       </div>
     </div>
   );
-};
-
-const formatFullDate = (dateStr: string) => {
-  return new Date(dateStr).toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
 };
 
 export default GanttChart;

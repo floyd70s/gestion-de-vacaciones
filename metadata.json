@@ -1,5 +1,5 @@
 {
-  "name": "VacationHub - Team Coordinator",
-  "description": "A sophisticated team vacation planner with backup management, Gantt-style timeline visualization, and AI-powered coverage analysis.",
+  "name": "Gestor de vacaciones",
+  "description": "Un planificador de vacaciones sofisticado con gestión de backups, visualización de línea de tiempo estilo Gantt y análisis de cobertura potenciado por IA.",
   "requestFramePermissions": []
 }
